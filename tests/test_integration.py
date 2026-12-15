@@ -10,8 +10,9 @@ module-scoped fixtures and clear exporters between tests.
 
 from __future__ import annotations
 
+import importlib.metadata
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from opentelemetry import baggage, context, metrics, trace
@@ -20,6 +21,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from packaging.version import Version
 
 from openai_agents_opentelemetry import (
     DURATION_BUCKETS,
@@ -966,3 +968,58 @@ class TestIntegrationDurationMetrics:
                             duration_metrics.append(metric)
 
         assert len(duration_metrics) > 0, "Duration metric should be recorded"
+
+
+# The SDK first put cache_write_tokens on generation span usage in 0.18.1. The lock
+# file pins an older SDK, so this class runs in the weekly compatibility workflow.
+@pytest.mark.skipif(
+    Version(importlib.metadata.version("openai-agents")) < Version("0.18.1"),
+    reason="needs openai-agents 0.18.1 or later",
+)
+class TestIntegrationRealSDK:
+    """Integration tests that run the agents SDK itself against a fake OpenAI client."""
+
+    async def test_generation_span_cache_tokens(self, span_exporter):
+        """Test cache token attributes from the usage the SDK puts on generation spans."""
+        # Imported here so an SDK API change fails this test, not the whole module.
+        from agents import Agent, OpenAIChatCompletionsModel, Runner, set_trace_processors
+        from openai.types.chat import ChatCompletion, ChatCompletionMessage
+        from openai.types.chat.chat_completion import Choice
+        from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
+
+        client = MagicMock()
+        client.chat.completions.create = AsyncMock(
+            return_value=ChatCompletion(
+                id="chatcmpl-1",
+                created=0,
+                model="gpt-4o",
+                object="chat.completion",
+                choices=[
+                    Choice(
+                        index=0,
+                        finish_reason="stop",
+                        message=ChatCompletionMessage(role="assistant", content="hi"),
+                    )
+                ],
+                usage=CompletionUsage(
+                    prompt_tokens=210,
+                    completion_tokens=5,
+                    total_tokens=215,
+                    prompt_tokens_details=PromptTokensDetails(
+                        cached_tokens=120, cache_write_tokens=40
+                    ),
+                ),
+            )
+        )
+        model = OpenAIChatCompletionsModel(model="gpt-4o", openai_client=client)
+
+        set_trace_processors([OpenTelemetryTracingProcessor()])
+        try:
+            await Runner.run(Agent(name="CacheAgent", model=model), "hello")
+        finally:
+            set_trace_processors([])
+
+        gen_spans = [s for s in span_exporter.get_finished_spans() if s.name == "chat gpt-4o"]
+        assert len(gen_spans) == 1
+        assert gen_spans[0].attributes.get("gen_ai.usage.cache_read.input_tokens") == 120
+        assert gen_spans[0].attributes.get("gen_ai.usage.cache_creation.input_tokens") == 40

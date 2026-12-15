@@ -98,7 +98,7 @@ class MockGenerationSpanData:
         self,
         model: str | None = None,
         model_config: dict[str, Any] | None = None,
-        usage: dict[str, int] | None = None,
+        usage: dict[str, Any] | None = None,
         input: list[Any] | None = None,
         output: list[Any] | None = None,
     ):
@@ -579,6 +579,66 @@ class TestGenerationSpan:
         assert otel_span.attributes["gen_ai.usage.input_tokens"] == 100
         assert otel_span.attributes["gen_ai.usage.output_tokens"] == 50
         assert otel_span.attributes["gen_ai.usage.total_tokens"] == 150
+
+    @pytest.mark.parametrize(("cached", "written"), [(120, 40), (0, 0)])
+    def test_generation_span_with_cache_token_usage(
+        self, mock_otel: Any, cached: int, written: int
+    ) -> None:
+        """Test generation span records cache read and write tokens, including zero."""
+        from openai_agents_opentelemetry import OpenTelemetryTracingProcessor
+
+        processor = OpenTelemetryTracingProcessor()
+        trace = MockTrace(trace_id="trace_123")
+        span = MockSDKSpan(
+            trace_id="trace_123",
+            span_data=MockGenerationSpanData(
+                model="gpt-4",
+                usage={
+                    "input_tokens": 210,
+                    "output_tokens": 5,
+                    "total_tokens": 215,
+                    "input_tokens_details": {
+                        "cached_tokens": cached,
+                        "cache_write_tokens": written,
+                        "cache_write_tokens_details": None,
+                    },
+                },
+            ),
+        )
+        processor.on_trace_start(trace)  # type: ignore[arg-type]
+        processor.on_span_start(span)  # type: ignore[arg-type]
+        processor.on_span_end(span)  # type: ignore[arg-type]
+        otel_span = mock_otel["tracer"].spans[1]
+        assert otel_span.attributes["gen_ai.usage.cache_read.input_tokens"] == cached
+        assert otel_span.attributes["gen_ai.usage.cache_creation.input_tokens"] == written
+
+    @pytest.mark.parametrize(
+        "details",
+        [None, {}, {"cached_tokens": None, "cache_write_tokens": None}],
+        ids=["no-details", "empty-details", "null-counts"],
+    )
+    def test_generation_span_without_cache_token_usage(
+        self, mock_otel: Any, details: dict[str, Any] | None
+    ) -> None:
+        """Test generation span sets no cache attributes when the counts are missing."""
+        from openai_agents_opentelemetry import OpenTelemetryTracingProcessor
+
+        processor = OpenTelemetryTracingProcessor()
+        trace = MockTrace(trace_id="trace_123")
+        usage: dict[str, Any] = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}
+        if details is not None:
+            usage["input_tokens_details"] = details
+        span = MockSDKSpan(
+            trace_id="trace_123",
+            span_data=MockGenerationSpanData(model="gpt-4", usage=usage),
+        )
+        processor.on_trace_start(trace)  # type: ignore[arg-type]
+        processor.on_span_start(span)  # type: ignore[arg-type]
+        processor.on_span_end(span)  # type: ignore[arg-type]
+        otel_span = mock_otel["tracer"].spans[1]
+        assert otel_span.attributes["gen_ai.usage.input_tokens"] == 100
+        assert "gen_ai.usage.cache_read.input_tokens" not in otel_span.attributes
+        assert "gen_ai.usage.cache_creation.input_tokens" not in otel_span.attributes
 
     def test_generation_span_with_input_output(self, mock_otel: Any) -> None:
         """Test generation span captures input/output preview."""

@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.1.1]: https://github.com/damianoneill/openai-agents-opentelemetry/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/damianoneill/openai-agents-opentelemetry/releases/tag/v0.1.0
 
+## v0.6.0 (2026-12-16)
+
+### Feat
+
+- record prompt cache read and write tokens on generation spans (#6)
+
 ## v0.5.0 (2026-11-06)
 
 ### Feat

@@ -927,6 +927,21 @@ class OpenTelemetryTracingProcessor(TracingProcessor):
                 otel_span.set_attribute(
                     f"{_ATTR_PREFIX_GEN_AI}.usage.total_tokens", usage["total_tokens"]
                 )
+            # Cache names follow semconv 1.40, the names Datadog LLM Observability maps.
+            # semconv-genai 0.1.0 renamed cache_creation to cache_write, which Datadog
+            # does not map yet. Zero is recorded like the other usage counts.
+            details = usage.get("input_tokens_details")
+            if isinstance(details, dict):
+                if details.get("cached_tokens") is not None:
+                    otel_span.set_attribute(
+                        f"{_ATTR_PREFIX_GEN_AI}.usage.cache_read.input_tokens",
+                        details["cached_tokens"],
+                    )
+                if details.get("cache_write_tokens") is not None:
+                    otel_span.set_attribute(
+                        f"{_ATTR_PREFIX_GEN_AI}.usage.cache_creation.input_tokens",
+                        details["cache_write_tokens"],
+                    )
 
         # Add truncated input/output preview for debugging
         input_data = getattr(span_data, "input", None)

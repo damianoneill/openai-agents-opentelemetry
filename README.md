@@ -56,6 +56,8 @@ The processor maps SDK spans to OpenTelemetry spans following [OpenTelemetry Sem
 | Response      | `gen_ai.response`         | `gen_ai.response.id`, `gen_ai.response.model`                                             |
 | Custom        | `custom: {name}`          | `custom.name`, `custom.data.*`                                                            |
 
+On generation spans, `gen_ai.usage.*` includes `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens` only when the SDK reports prompt cache counts: openai-agents 0.8.0 and later for cache reads, 0.18.1 and later for cache writes.
+
 ## Configuration
 
 ### Content Capture Configuration
